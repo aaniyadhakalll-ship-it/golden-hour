@@ -82,6 +82,9 @@ ol.tracks li:first-child{border-top:0}
 .tp em{display:block;font:italic 16px "Cormorant Garamond",serif}
 .t0{color:#cfc3b0}.t1{color:#9fc1ff}.t2{color:#ffb070}.t3{color:var(--gold)}.t4{color:var(--gold2);text-shadow:0 0 14px rgba(245,222,166,.5)}
 .miss{color:var(--soft);opacity:.7}
+.honor{min-height:36px;padding:0 12px;margin-left:4px;font-size:13px;border-radius:10px;color:var(--gold2);border-color:var(--line)}
+.note{color:var(--soft);font-size:14px}
+.ya i{color:var(--soft)}
 .foot{text-align:center;color:#9c8f7b;font-size:13px;margin-top:26px;text-shadow:0 1px 8px #000}
 .hide{display:none!important}
 @media(max-width:600px){.legend{grid-template-columns:repeat(2,minmax(0,1fr))}.legend div:last-child{grid-column:span 2}.hud{gap:12px}
@@ -200,23 +203,39 @@ const BANK=(window.DC_QUESTIONS||[]).map(q=>{
  const [cat,prompt,...tiers]=q;const map=new Map();const answers=[];
  tiers.forEach((str,ti)=>{str.split(";").map(x=>x.trim()).filter(Boolean).forEach(item=>{
   const aliases=item.split("|").map(x=>x.trim()).filter(Boolean);
-  const a={label:aliases[0],tier:ti};answers.push(a);
+  const a={label:aliases[0],tier:ti,words:String(aliases[0]).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/['’`]/g,'').split(/[^a-z0-9]+/).filter(w=>w&&!['the','and','of','a','an','de','la','le','van','von','da','di','del','des','du'].includes(w))};answers.push(a);
   aliases.forEach(al=>{const k=norm(al);if(k&&!map.has(k))map.set(k,a)})})});
  return {id:hash(prompt),cat,prompt,map,answers}});
 $("total").textContent=BANK.length;
-function lev(a,b,max){if(Math.abs(a.length-b.length)>max)return max+1;
- let prev=Array.from({length:b.length+1},(_,i)=>i);
- for(let i=1;i<=a.length;i++){const cur=[i];let best=i;
-  for(let j=1;j<=b.length;j++){cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1));best=Math.min(best,cur[j])}
-  if(best>max)return max+1;prev=cur}
- return prev[b.length]}
+function lev(a,b,max){ // Damerau-Levenshtein (swapped letters count as one typo)
+ if(Math.abs(a.length-b.length)>max)return max+1;
+ const d=[];for(let i=0;i<=a.length;i++){d[i]=[i];}
+ for(let j=0;j<=b.length;j++)d[0][j]=j;
+ for(let i=1;i<=a.length;i++){let best=99;
+  for(let j=1;j<=b.length;j++){const c=a[i-1]===b[j-1]?0:1;
+   let v=Math.min(d[i-1][j]+1,d[i][j-1]+1,d[i-1][j-1]+c);
+   if(i>1&&j>1&&a[i-1]===b[j-2]&&a[i-2]===b[j-1])v=Math.min(v,d[i-2][j-2]+1);
+   d[i][j]=v;if(v<best)best=v}
+  if(best>max)return max+1}
+ return d[a.length][b.length]}
+const allow=n=>n<=3?0:n<=5?1:n<=8?2:3; // how many typos are forgiven for a word this long
 function match(q,input){
  const k=norm(input);if(!k)return null;
- if(q.map.has(k))return q.map.get(k);
- const max=k.length<5?0:k.length<9?1:2;if(!max)return null;
- let best=null,bd=max+1;
- for(const [key,a] of q.map){const d=lev(k,key,max);if(d<bd){bd=d;best=a}}
- return bd<=max?best:null}
+ if(q.map.has(k))return {a:q.map.get(k),exact:true};
+ // 1) typo-tolerant match against every answer and alias
+ let best=null,bd=99;
+ for(const [key,a] of q.map){const max=Math.min(allow(k.length),allow(key.length));if(!max)continue;
+  const d=lev(k,key,max);if(d<=max&&(d<bd||(d===bd&&a.tier<best.tier))){bd=d;best=a}}
+ if(best)return {a:best,exact:false};
+ // 2) last name or first word only (e.g. "lamar", "kendrick", "swift")
+ if(k.length>=4){
+  for(const a of q.answers){const words=a.words;
+   for(const w of words){if(w.length<4)continue;const max=allow(w.length)>1?1:0;
+    if(w===k||(max&&lev(k,w,max)<=max))return {a,exact:false}}}
+  // 3) start of a longer answer (e.g. "pride and prej")
+  if(k.length>=5)for(const [key,a] of q.map){if(key.startsWith(k)&&k.length>=key.length*0.6)return {a,exact:false}}
+ }
+ return null}
 const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
 function pickRound(){
  const valid=new Set(BANK.map(q=>q.id));
@@ -231,7 +250,7 @@ function pickRound(){
  return picks}
 
 /* ---------- game ---------- */
-let round=[],idx=0,results=[],timer=null,locked=false;
+let round=[],idx=0,results=[],timer=null,locked=false,lastMiss='';
 const views=["vStart","vPlay","vReveal","vEnd"];
 const show=v=>views.forEach(x=>$(x).classList.toggle("hide",x!==v));
 const score=()=>results.reduce((s,r)=>s+r.pts,0);
@@ -255,13 +274,13 @@ function ask(){
  timer=setInterval(()=>{const rem=Math.max(0,SECONDS-(Date.now()-t0)/1000);
   gauge(rem/SECONDS,Math.ceil(rem));$("gauge").classList.toggle("low",rem<=5);
   if(rem<=0){clearInterval(timer);finish(null,"time")}},100)}
-function finish(ans,typed){
+function finish(ans,typed,fixed){
  if(locked)return;locked=true;clearInterval(timer);$("gauge").classList.remove("low");
  const q=round[idx];
  results.push({q,ans,typed,pts:ans?TIERS[ans.tier].pts:0});
  $("rPrompt").textContent=q.prompt;
  if(ans){const t=TIERS[ans.tier];$("rTier").className="tier t"+ans.tier;$("rTier").textContent=t.name;$("rPts").innerHTML=`+${t.pts} PTS ${bars(ans.tier)}`;
-  $("rYour").innerHTML=`You said <b>${esc(titleCase(ans.label))}</b>`;gauge((ans.tier+1)/5,"+"+t.pts)}
+  $("rYour").innerHTML=ans.honor?`You said <b>${esc(ans.label)}</b> <span class="note">(counted on the honor system)</span>`:fixed?`You typed <i>${esc(typed)}</i> → autocorrected to <b>${esc(titleCase(ans.label))}</b>`:`You said <b>${esc(titleCase(ans.label))}</b>`;gauge((ans.tier+1)/5,"+"+t.pts)}
  else{$("rTier").className="tier miss";$("rTier").textContent=typed==="skip"?"Pit stop":"Out of time";$("rPts").textContent="0 PTS";$("rYour").textContent="";gauge(0,"0")}
  const rare=shuffle(q.answers.filter(a=>a.tier>=3&&a!==ans));
  $("rAlts").innerHTML=rare.length?`Rare answers you could have said:<br>${rare.slice(0,5).map(a=>`<span>${esc(titleCase(a.label))}</span>`).join("")}`:"";
@@ -269,9 +288,11 @@ function finish(ans,typed){
  show("vReveal");hud();setTimeout(()=>$("nextBtn").focus(),30)}
 $("form").addEventListener("submit",e=>{e.preventDefault();if(locked)return;
  const v=$("ans").value.trim();if(!v)return;
- const a=match(round[idx],v);
- if(a)finish(a,v);
- else{$("msg").textContent=`"${v}" isn't on the list. Try another!`;const i=$("ans");i.classList.remove("shake");void i.offsetWidth;i.classList.add("shake");i.select()}});
+ const m=match(round[idx],v);
+ if(m)finish(m.a,v,!m.exact);
+ else{lastMiss=v;$("msg").innerHTML=`"${esc(v)}" isn't on our list. Try another, or <button type="button" class="honor" id="honorBtn">it's real, count it (+30)</button>`;
+  $("honorBtn").onclick=()=>finish({label:lastMiss,tier:1,honor:true},lastMiss,false);
+  const i=$("ans");i.classList.remove("shake");void i.offsetWidth;i.classList.add("shake");i.select()}});
 $("skipBtn").onclick=()=>finish(null,"skip");
 $("nextBtn").onclick=()=>{idx++;if(idx<ROUND)ask();else end()};
 function end(){
@@ -279,7 +300,7 @@ function end(){
  const s=store.get("gh_stats",{games:0,best:0,master:0});
  s.games++;s.best=Math.max(s.best,total);s.master+=results.filter(r=>r.ans&&r.ans.tier===4).length;store.set("gh_stats",s);
  $("eScore").innerHTML=`${total}<small> / 700</small>`;$("eRank").textContent=rank;
- $("eTracks").innerHTML=results.map((r,i)=>`<li><span class="tn">LAP ${i+1}</span><span><span class="tq">${esc(r.q.prompt)}</span><br><span class="ta ${r.ans?"":"miss"}">${r.ans?esc(titleCase(r.ans.label)):(r.typed==="skip"?"skipped":"no answer")}</span></span><span class="tp ${r.ans?"t"+r.ans.tier:"miss"}"><em>${r.ans?TIERS[r.ans.tier].name:"—"}</em>${r.pts} PTS</span></li>`).join("");
+ $("eTracks").innerHTML=results.map((r,i)=>`<li><span class="tn">LAP ${i+1}</span><span><span class="tq">${esc(r.q.prompt)}</span><br><span class="ta ${r.ans?"":"miss"}">${r.ans?esc(r.ans.honor?r.ans.label:titleCase(r.ans.label)):(r.typed==="skip"?"skipped":"no answer")}</span></span><span class="tp ${r.ans?"t"+r.ans.tier:"miss"}"><em>${r.ans?TIERS[r.ans.tier].name:"—"}</em>${r.pts} PTS</span></li>`).join("");
  $("copyMsg").textContent="";
  window._share=`golden hour 🏁 ${total}/700\n${results.map(r=>r.ans?TIERS[r.ans.tier].heart:"🖤").join("")}\n${rank}`;
  show("vEnd");round=[];hud();gauge(total/700,"FINISH");renderStats()}
