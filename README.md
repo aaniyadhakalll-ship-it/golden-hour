@@ -4,11 +4,11 @@ A rare-answer trivia game, my own take on Krillion. Each round has 7 prompts lik
 
 | Tier | Points |
 |---|---|
-| Mainstream | 10 |
-| Indie | 30 |
-| Deep Cut | 60 |
-| Gallery Worthy | 85 |
-| Masterpiece | 100 |
+| Basic | 10 |
+| Not Bad | 30 |
+| Rare | 60 |
+| Ultra Rare | 85 |
+| Legendary | 100 |
 
 - **Unlimited rounds.** Play as many as you want.
 - **No repeats.** A prompt won't come back until you've played every prompt in the bank. Then the bank reshuffles. Progress is saved in your browser.
@@ -18,6 +18,7 @@ A rare-answer trivia game, my own take on Krillion. Each round has 7 prompts lik
 ## Files
 - `index.html`: the game (styles and logic)
 - `questions.js`: the question bank (103 prompts)
+- `city.jpg`: the background photo (swap in any photo with the same name)
 
 ## Run it on GitHub Pages
 1. Push these files to a repo.
